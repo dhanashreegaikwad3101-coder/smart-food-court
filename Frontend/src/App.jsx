@@ -1,6 +1,6 @@
 import { useEffect, useState, useMemo } from 'react';
-import { Utensils, Home, ShoppingCart, Receipt, ArrowLeft, CheckCircle2, ShieldCheck, Users, LogOut, RefreshCw } from 'lucide-react';
-import { API_BASE, EMOJIS, FALLBACK_OUTLETS, FALLBACK_MENU, DEFAULT_PROFILES, getRealPaymentQr, getRealTableQr } from './mockData';
+import { Utensils, Home, ShoppingCart, Receipt, ArrowLeft, CheckCircle2, ShieldCheck, Users, LogOut, RefreshCw, Coins, RotateCcw, Flame, Printer, Plus } from 'lucide-react';
+import { API_BASE, EMOJIS, FALLBACK_OUTLETS, FALLBACK_MENU, DEFAULT_PROFILES, getRealPaymentQr, getRealTableQr, playChime } from './mockData';
 
 const isNonVeg = (name) => /chicken|mutton|egg|pepperoni/i.test(name);
 
@@ -15,7 +15,7 @@ export default function App() {
   const [email, setEmail] = useState('burger@smartfoodcourt.com');
   const [password, setPassword] = useState('outlet123');
 
-  // Customer States (Locks directly onto Menu 'home' when scanned via ?table=X!)
+  // Customer Mobile App States
   const [tableId, setTableId] = useState(scannedTable || 12);
   const [screen, setScreen] = useState(scannedTable ? 'home' : 'welcome');
   const [outletId, setOutletId] = useState(null);
@@ -26,8 +26,15 @@ export default function App() {
   const [friends, setFriends] = useState(1);
   const [showGateway, setShowGateway] = useState(false);
 
-  // Staff Tabs
+  // Loyalty Foodie Coins (Starts with 50 Welcome Coins)
+  const [foodieCoins, setFoodieCoins] = useState(() => Number(localStorage.getItem('sfc_coins') || 50));
+  const [redeemCoins, setRedeemCoins] = useState(false);
+
+  // Manager & Admin States
   const [mgrTab, setMgrTab] = useState('orders');
+  const [rushOutlets, setRushOutlets] = useState({});
+  const [newDish, setNewDish] = useState({ itemName: '', category: 'Burgers', price: '' });
+  const [adminTab, setAdminTab] = useState('ledger');
   const [selectedProfileId, setSelectedProfileId] = useState(0);
 
   // Data States
@@ -82,9 +89,12 @@ export default function App() {
       map[item.outletId].items.push({ ...item, qty });
       map[item.outletId].sub += item.price * qty;
     });
-    const total = count > 0 ? subtotal + 10 : 0;
-    return { groups, subtotal, total, perPerson: Math.ceil(total / friends), count };
-  }, [cart, menuItems, profiles, friends]);
+    const gst = count > 0 ? Math.round(subtotal * 0.05) : 0;
+    const discount = redeemCoins && count > 0 ? Math.min(foodieCoins, 50, subtotal) : 0;
+    const total = count > 0 ? Math.max(1, subtotal + gst - discount) : 0;
+    const earnedCoins = Math.floor(subtotal * 0.1);
+    return { groups, subtotal, gst, discount, total, perPerson: Math.ceil(total / friends), count, earnedCoins };
+  }, [cart, menuItems, profiles, friends, redeemCoins, foodieCoins]);
 
   const activePayee = summary.groups.length === 1 ? summary.groups[0].prof : profiles[0];
   const editProfile = profiles.find((p) => p.outletId === selectedProfileId) || profiles[0];
@@ -107,11 +117,17 @@ export default function App() {
       if (res.ok) await fetchAll();
     } catch { /* Local fallback order below */ }
 
+    const updatedCoins = foodieCoins - summary.discount + summary.earnedCoins;
+    setFoodieCoins(updatedCoins);
+    localStorage.setItem('sfc_coins', String(updatedCoins));
+
     const localOrd = {
       masterOrderId: `SFC-${Math.floor(100000 + Math.random() * 900000)}`,
-      tableId, totalAmount: summary.total, paymentStatus: 'PAID',
+      tableId, totalAmount: summary.total, gst: summary.gst, earnedCoins: summary.earnedCoins,
+      rawCart: { ...cart },
       subOrders: summary.groups.map((g, idx) => ({
-        subOrderId: 500 + idx, outletId: g.outletId, outletName: g.outletName,
+        subOrderId: 500 + idx, pickupPin: Math.floor(1000 + Math.random() * 9000),
+        outletId: g.outletId, outletName: g.outletName,
         outletSubtotal: g.sub, status: 'ORDER_TAKEN',
         items: g.items.map((i) => ({ itemName: i.itemName, quantity: i.qty })),
       })),
@@ -119,8 +135,24 @@ export default function App() {
     setOrders((p) => [localOrd, ...p]);
     setLatestOrder(localOrd);
     setCart({});
+    setRedeemCoins(false);
     setShowGateway(false);
+    playChime();
     setScreen('tracking');
+  };
+
+  const handleInstantReorder = (ord) => {
+    if (ord.rawCart) {
+      setCart(ord.rawCart);
+    } else {
+      const rebuilt = {};
+      ord.subOrders.forEach((s) => s.items.forEach((it) => {
+        const found = menuItems.find((m) => m.itemName === it.itemName);
+        if (found) rebuilt[found.itemId] = it.quantity;
+      }));
+      setCart(rebuilt);
+    }
+    setScreen('cart');
   };
 
   const handleStockChange = async (itemId, stockQty) => {
@@ -131,10 +163,25 @@ export default function App() {
   };
 
   const handleStatusChange = async (subOrderId, status) => {
+    if (status === 'READY_TO_COLLECT') playChime();
     setOrders((prev) => prev.map((o) => ({ ...o, subOrders: o.subOrders.map((s) => (s.subOrderId === subOrderId ? { ...s, status } : s)) })));
+    if (latestOrder) {
+      setLatestOrder((prev) => ({ ...prev, subOrders: prev.subOrders.map((s) => (s.subOrderId === subOrderId ? { ...s, status } : s)) }));
+    }
     try {
       await fetch(`${API_BASE}/orders`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ subOrderId, status }) });
     } catch { /* Offline */ }
+  };
+
+  const handleAddNewDish = (e) => {
+    e.preventDefault();
+    if (!newDish.itemName || !newDish.price) return;
+    const item = {
+      itemId: Date.now(), outletId: user.outletId, outletName: user.outletName,
+      category: newDish.category, itemName: newDish.itemName, price: Number(newDish.price), stockQty: 25, totalOrdered: 10
+    };
+    setMenuItems((prev) => [item, ...prev]);
+    setNewDish({ itemName: '', category: newDish.category, price: '' });
   };
 
   const handleLogin = (e) => {
@@ -179,8 +226,9 @@ export default function App() {
                         <span>→ {g.outletName} ({g.prof.upiId})</span><strong>₹{g.sub}</strong>
                       </div>
                     ))}
+                    {summary.discount > 0 && <div style={{ color: '#16a34a' }}>Foodie Coins Redeemed: -₹{summary.discount}</div>}
                   </div>
-                  <button className="btn-forest" onClick={confirmPayment}><ShieldCheck size={16} /> Complete Payment</button>
+                  <button className="btn-forest" onClick={confirmPayment}><ShieldCheck size={16} /> Complete Payment (+{summary.earnedCoins} Coins)</button>
                   <button onClick={() => setShowGateway(false)} style={{ marginTop: '8px', background: 'none', border: 'none', color: '#64706b', cursor: 'pointer' }}>Cancel</button>
                 </div>
               </div>
@@ -190,7 +238,9 @@ export default function App() {
               <div className="phone-topbar">
                 <button className="icon-circle-btn" onClick={() => setScreen(screen === 'checkout' ? 'cart' : 'home')}><ArrowLeft size={16} /></button>
                 <div><h2>Table {tableId} • {screen.toUpperCase()}</h2></div>
-                <button className="icon-circle-btn" onClick={() => setScreen('cart')}><ShoppingCart size={15} /></button>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '4px', background: '#fef3c7', padding: '4px 8px', borderRadius: '999px', fontSize: '0.72rem', fontWeight: 800, color: '#b45309' }}>
+                  <Coins size={13} /> {foodieCoins}
+                </div>
               </div>
             )}
 
@@ -215,14 +265,29 @@ export default function App() {
 
               {screen === 'home' && (
                 <div>
+                  {/* Cross-Outlet Combo Banner */}
+                  <div style={{ background: 'linear-gradient(135deg, #1b4d3e, #2d6a4f)', color: '#fff', padding: '10px 12px', borderRadius: '12px', marginBottom: '10px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <div style={{ fontSize: '0.75rem' }}>
+                      <strong>🥟 Momos + Cold Coffee Combo</strong>
+                      <div style={{ opacity: 0.9 }}>Earn 10% Foodie Coins on every UPI split!</div>
+                    </div>
+                    <button className="btn-forest-sm" style={{ background: '#fff', color: '#1b4d3e' }} onClick={() => { updateQty(menuItems.find((m) => m.itemId === 6) || menuItems[0], 1); updateQty(menuItems.find((m) => m.itemId === 15) || menuItems[1], 1); }}>+ Combo</button>
+                  </div>
+
                   <div className="outlets-strip" style={{ gridTemplateColumns: 'repeat(3, 1fr)' }}>
-                    {outlets.map((o) => (
-                      <div key={o.outletId} className={`outlet-mini-card ${outletId === o.outletId ? 'active' : ''}`} onClick={() => { setOutletId(outletId === o.outletId ? null : o.outletId); setCategory('All'); }}>
-                        <div className="outlet-avatar">{o.name.slice(0, 2)}</div>
-                        <span className="outlet-mini-name">{o.name}</span>
-                        <span className="outlet-mini-rating">⏱ ~{6 + (o.activeOrdersCount || 0) * 3}m</span>
-                      </div>
-                    ))}
+                    {outlets.map((o) => {
+                      const rushExtra = rushOutlets[o.outletId] ? 10 : 0;
+                      const wait = 6 + (o.activeOrdersCount || 0) * 3 + rushExtra;
+                      return (
+                        <div key={o.outletId} className={`outlet-mini-card ${outletId === o.outletId ? 'active' : ''}`} onClick={() => { setOutletId(outletId === o.outletId ? null : o.outletId); setCategory('All'); }}>
+                          <div className="outlet-avatar">{o.name.slice(0, 2)}</div>
+                          <span className="outlet-mini-name">{o.name}</span>
+                          <span className="outlet-mini-rating" style={{ color: rushExtra ? '#dc2626' : '#16a34a' }}>
+                            {rushExtra ? '🔥' : '⏱'} ~{wait}m
+                          </span>
+                        </div>
+                      );
+                    })}
                   </div>
 
                   <input placeholder="Search momos, burgers, pizza..." value={search} onChange={(e) => setSearch(e.target.value)} style={{ width: '100%', padding: '8px 12px', borderRadius: '10px', border: '1px solid #e4dfd3', marginBottom: '8px' }} />
@@ -272,35 +337,74 @@ export default function App() {
                       ))}
                     </div>
                   ))}
-                  {summary.count > 0 && <button className="btn-forest" onClick={() => setScreen('checkout')}>Checkout (₹{summary.total})</button>}
+                  {summary.count > 0 && <button className="btn-forest" onClick={() => setScreen('checkout')}>Checkout (₹{summary.subtotal})</button>}
                 </div>
               )}
 
               {screen === 'checkout' && (
                 <div className="cream-card">
+                  {/* Foodie Coins Redemption Toggle */}
+                  <div style={{ background: '#fef3c7', padding: '10px', borderRadius: '10px', marginBottom: '10px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <div style={{ fontSize: '0.76rem' }}>
+                      <strong><Coins size={13} /> Redeem Foodie Coins ({foodieCoins} avail)</strong>
+                      <div>Save up to ₹{Math.min(foodieCoins, 50, summary.subtotal)} (1 Coin = ₹1)</div>
+                    </div>
+                    <input type="checkbox" checked={redeemCoins} disabled={foodieCoins <= 0} onChange={(e) => setRedeemCoins(e.target.checked)} style={{ width: '18px', height: '18px' }} />
+                  </div>
+
+                  {/* Split Bill with Friends */}
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
-                    <span style={{ fontWeight: 700, fontSize: '0.8rem' }}><Users size={14} /> Split Bill with Friends</span>
+                    <span style={{ fontWeight: 700, fontSize: '0.8rem' }}><Users size={14} /> Split with Friends</span>
                     <div style={{ display: 'flex', gap: '4px' }}>
                       {[1, 2, 3, 4].map((n) => <button key={n} className={`cat-chip ${friends === n ? 'active' : ''}`} onClick={() => setFriends(n)}>{n === 1 ? 'Solo' : `${n}x`}</button>)}
                     </div>
                   </div>
-                  <div style={{ fontSize: '0.84rem', marginBottom: '10px' }}>
-                    Payee: <strong>{activePayee.merchantName}</strong><br />
-                    Amount Per Person: <strong>₹{summary.perPerson}</strong>
+
+                  <div style={{ fontSize: '0.8rem', borderTop: '1px solid #e4dfd3', paddingTop: '8px', marginBottom: '10px' }}>
+                    <div>Subtotal: ₹{summary.subtotal} • GST (5%): ₹{summary.gst}</div>
+                    {summary.discount > 0 && <div style={{ color: '#16a34a', fontWeight: 700 }}>Loyalty Discount: -₹{summary.discount}</div>}
+                    <div style={{ fontSize: '0.92rem', fontWeight: 800, marginTop: '4px' }}>Payable Per Person: ₹{summary.perPerson}</div>
                   </div>
                   <button className="btn-forest" onClick={() => setShowGateway(true)}>Open Razorpay Split QR</button>
                 </div>
               )}
 
-              {screen === 'tracking' && latestOrder && (
-                <div className="cream-card">
-                  <CheckCircle2 size={32} color="#1b4d3e" />
-                  <h3>Order {latestOrder.masterOrderId} Confirmed!</h3>
-                  {latestOrder.subOrders.map((s) => (
-                    <div key={s.subOrderId} style={{ marginTop: '10px', paddingTop: '8px', borderTop: '1px solid #e4dfd3' }}>
-                      <strong>{s.outletName}</strong> — <span className={`pill-status pill-${s.status}`}>{s.status}</span>
+              {screen === 'tracking' && (
+                <div>
+                  {latestOrder && (
+                    <div className="cream-card" style={{ marginBottom: '12px' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                        <h3 style={{ fontSize: '0.95rem' }}><CheckCircle2 size={18} color="#1b4d3e" /> {latestOrder.masterOrderId}</h3>
+                        <button className="btn-forest-sm" onClick={() => handleInstantReorder(latestOrder)}><RotateCcw size={12} /> Reorder</button>
+                      </div>
+                      {latestOrder.earnedCoins > 0 && (
+                        <div style={{ fontSize: '0.74rem', color: '#b45309', fontWeight: 700, marginTop: '4px' }}>
+                          🎉 Earned +{latestOrder.earnedCoins} Foodie Coins!
+                        </div>
+                      )}
+                      {latestOrder.subOrders.map((s) => (
+                        <div key={s.subOrderId} style={{ marginTop: '10px', paddingTop: '8px', borderTop: '1px solid #e4dfd3', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                          <div>
+                            <strong>{s.outletName}</strong>
+                            <div style={{ fontSize: '0.72rem', color: '#1b4d3e', fontWeight: 700 }}>Pickup PIN: #{s.pickupPin || 4821}</div>
+                          </div>
+                          <span className={`pill-status pill-${s.status}`}>{s.status}</span>
+                        </div>
+                      ))}
                     </div>
-                  ))}
+                  )}
+
+                  {orders.length > 1 && (
+                    <div className="cream-card">
+                      <strong style={{ fontSize: '0.84rem' }}>Past Orders (1-Tap Instant Reorder)</strong>
+                      {orders.slice(1, 5).map((o) => (
+                        <div key={o.masterOrderId} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '8px', fontSize: '0.78rem' }}>
+                          <span>{o.masterOrderId} (₹{o.totalAmount})</span>
+                          <button className="btn-forest-sm" onClick={() => handleInstantReorder(o)}><RotateCcw size={11} /> Reorder</button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               )}
             </div>
@@ -334,7 +438,7 @@ export default function App() {
               <div className="sidebar-brand"><h3>{user.outletName}</h3><span>Desktop Manager Panel</span></div>
               <div className="sidebar-menu">
                 <button className={`sidebar-link ${mgrTab === 'orders' ? 'active' : ''}`} onClick={() => setMgrTab('orders')}>Incoming Orders</button>
-                <button className={`sidebar-link ${mgrTab === 'inventory' ? 'active' : ''}`} onClick={() => setMgrTab('inventory')}>Inventory & Availability</button>
+                <button className={`sidebar-link ${mgrTab === 'inventory' ? 'active' : ''}`} onClick={() => setMgrTab('inventory')}>Inventory & Add Dish</button>
               </div>
             </div>
             <button className="sidebar-link" onClick={() => setUser(null)}><LogOut size={16} /> Logout</button>
@@ -343,7 +447,16 @@ export default function App() {
           <main className="dashboard-main">
             <div className="dash-header">
               <h2>{user.outletName} — Kitchen & Stock Control</h2>
-              <button className="btn-forest-sm" onClick={fetchAll}><RefreshCw size={13} /> Refresh</button>
+              <div style={{ display: 'flex', gap: '8px' }}>
+                <button
+                  className="btn-forest-sm"
+                  style={{ background: rushOutlets[user.outletId] ? '#dc2626' : '#1b4d3e' }}
+                  onClick={() => setRushOutlets((p) => ({ ...p, [user.outletId]: !p[user.outletId] }))}
+                >
+                  <Flame size={13} /> {rushOutlets[user.outletId] ? 'Rush Mode ON (+10m)' : 'Rush Mode OFF'}
+                </button>
+                <button className="btn-forest-sm" onClick={fetchAll}><RefreshCw size={13} /> Refresh</button>
+              </div>
             </div>
 
             {mgrTab === 'orders' ? (
@@ -367,23 +480,32 @@ export default function App() {
                 </table>
               </div>
             ) : (
-              <div className="cream-card">
-                <table className="clean-table">
-                  <thead><tr><th>Item</th><th>Stock</th><th>Status</th><th>Set Availability</th></tr></thead>
-                  <tbody>
-                    {menuItems.filter((m) => m.outletId === user.outletId).map((m) => (
-                      <tr key={m.itemId}>
-                        <td><strong>{m.itemName}</strong></td><td>{m.stockQty}</td>
-                        <td>{m.stockQty <= 0 ? 'Unavailable' : m.stockQty <= 5 ? 'Low Stock' : 'In Stock'}</td>
-                        <td style={{ display: 'flex', gap: '6px' }}>
-                          <button className="btn-forest-sm" onClick={() => handleStockChange(m.itemId, 20)}>In Stock</button>
-                          <button className="btn-forest-sm" style={{ background: '#d97706' }} onClick={() => handleStockChange(m.itemId, 3)}>Low Stock</button>
-                          <button className="btn-forest-sm" style={{ background: '#dc2626' }} onClick={() => handleStockChange(m.itemId, 0)}>Unavailable</button>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+              <div>
+                <form className="cream-card" onSubmit={handleAddNewDish} style={{ display: 'flex', gap: '8px', marginBottom: '16px', alignItems: 'center' }}>
+                  <input className="staff-input" style={{ margin: 0 }} placeholder="New Dish Name (e.g. Chocolate Momos)" value={newDish.itemName} onChange={(e) => setNewDish({ ...newDish, itemName: e.target.value })} />
+                  <input className="staff-input" style={{ margin: 0, maxWidth: '140px' }} placeholder="Category" value={newDish.category} onChange={(e) => setNewDish({ ...newDish, category: e.target.value })} />
+                  <input className="staff-input" style={{ margin: 0, maxWidth: '110px' }} type="number" placeholder="Price ₹" value={newDish.price} onChange={(e) => setNewDish({ ...newDish, price: e.target.value })} />
+                  <button className="btn-forest-sm" type="submit"><Plus size={13} /> Add Dish</button>
+                </form>
+
+                <div className="cream-card">
+                  <table className="clean-table">
+                    <thead><tr><th>Item</th><th>Stock</th><th>Status</th><th>Set Availability</th></tr></thead>
+                    <tbody>
+                      {menuItems.filter((m) => m.outletId === user.outletId).map((m) => (
+                        <tr key={m.itemId}>
+                          <td><strong>{m.itemName}</strong> (₹{m.price})</td><td>{m.stockQty}</td>
+                          <td>{m.stockQty <= 0 ? 'Unavailable' : m.stockQty <= 5 ? 'Low Stock' : 'In Stock'}</td>
+                          <td style={{ display: 'flex', gap: '6px' }}>
+                            <button className="btn-forest-sm" onClick={() => handleStockChange(m.itemId, 20)}>In Stock</button>
+                            <button className="btn-forest-sm" style={{ background: '#d97706' }} onClick={() => handleStockChange(m.itemId, 3)}>Low Stock</button>
+                            <button className="btn-forest-sm" style={{ background: '#dc2626' }} onClick={() => handleStockChange(m.itemId, 0)}>Unavailable</button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
               </div>
             )}
           </main>
@@ -394,33 +516,59 @@ export default function App() {
       {portal === 'ADMIN' && user?.role === 'ADMIN' && (
         <div className="dashboard-layout">
           <aside className="forest-sidebar">
-            <div className="sidebar-brand"><h3>Super Admin</h3><span>Desktop Console</span></div>
+            <div>
+              <div className="sidebar-brand"><h3>Super Admin</h3><span>Desktop Console</span></div>
+              <div className="sidebar-menu">
+                <button className={`sidebar-link ${adminTab === 'ledger' ? 'active' : ''}`} onClick={() => setAdminTab('ledger')}>Split Ledger & Analytics</button>
+                <button className={`sidebar-link ${adminTab === 'qrcards' ? 'active' : ''}`} onClick={() => setAdminTab('qrcards')}>Printable Table QRs</button>
+              </div>
+            </div>
             <button className="sidebar-link" onClick={() => setUser(null)}><LogOut size={16} /> Logout</button>
           </aside>
 
           <main className="dashboard-main">
-            <h2>Razorpay Split Settlement Ledger & Counter Payees</h2>
-            <div className="cream-card" style={{ margin: '16px 0' }}>
-              <table className="clean-table">
-                <thead><tr><th>Outlet</th><th>Payee Name</th><th>Counter UPI ID</th><th>Settled (₹)</th></tr></thead>
-                <tbody>
-                  {outlets.map((o) => {
-                    const p = profiles.find((pr) => pr.outletId === o.outletId) || profiles[0];
-                    const rev = orders.flatMap((ord) => ord.subOrders.filter((s) => s.outletId === o.outletId)).reduce((a, b) => a + Number(b.outletSubtotal || 0), 0);
-                    return <tr key={o.outletId}><td><strong>{o.name}</strong></td><td>{p.merchantName}</td><td>{p.upiId}</td><td><strong>₹{rev}</strong></td></tr>;
-                  })}
-                </tbody>
-              </table>
-            </div>
+            {adminTab === 'ledger' ? (
+              <div>
+                <h2>Razorpay Split Settlement, GST & Counter Payees</h2>
+                <div className="cream-card" style={{ margin: '16px 0' }}>
+                  <table className="clean-table">
+                    <thead><tr><th>Outlet</th><th>Payee Name</th><th>Counter UPI ID</th><th>Settled (₹)</th><th>5% GST Share</th></tr></thead>
+                    <tbody>
+                      {outlets.map((o) => {
+                        const p = profiles.find((pr) => pr.outletId === o.outletId) || profiles[0];
+                        const rev = orders.flatMap((ord) => ord.subOrders.filter((s) => s.outletId === o.outletId)).reduce((a, b) => a + Number(b.outletSubtotal || 0), 0);
+                        return <tr key={o.outletId}><td><strong>{o.name}</strong></td><td>{p.merchantName}</td><td>{p.upiId}</td><td><strong>₹{rev}</strong></td><td>₹{(rev * 0.05).toFixed(0)}</td></tr>;
+                      })}
+                    </tbody>
+                  </table>
+                </div>
 
-            <div className="cream-card" style={{ maxWidth: '540px' }}>
-              <h3>Edit Counter Payee & UPI ID</h3>
-              <select className="staff-input" value={selectedProfileId} onChange={(e) => setSelectedProfileId(Number(e.target.value))}>
-                {profiles.map((p) => <option key={p.outletId} value={p.outletId}>{p.outletLabel}</option>)}
-              </select>
-              <input className="staff-input" value={editProfile.merchantName} onChange={(e) => setProfiles((prev) => prev.map((x) => (x.outletId === selectedProfileId ? { ...x, merchantName: e.target.value } : x)))} />
-              <input className="staff-input" value={editProfile.upiId} onChange={(e) => setProfiles((prev) => prev.map((x) => (x.outletId === selectedProfileId ? { ...x, upiId: e.target.value } : x)))} />
-            </div>
+                <div className="cream-card" style={{ maxWidth: '540px' }}>
+                  <h3>Edit Counter Payee & UPI ID</h3>
+                  <select className="staff-input" value={selectedProfileId} onChange={(e) => setSelectedProfileId(Number(e.target.value))}>
+                    {profiles.map((p) => <option key={p.outletId} value={p.outletId}>{p.outletLabel}</option>)}
+                  </select>
+                  <input className="staff-input" value={editProfile.merchantName} onChange={(e) => setProfiles((prev) => prev.map((x) => (x.outletId === selectedProfileId ? { ...x, merchantName: e.target.value } : x)))} />
+                  <input className="staff-input" value={editProfile.upiId} onChange={(e) => setProfiles((prev) => prev.map((x) => (x.outletId === selectedProfileId ? { ...x, upiId: e.target.value } : x)))} />
+                </div>
+              </div>
+            ) : (
+              <div>
+                <div className="dash-header">
+                  <h2>Printable Scannable Table QR Tent Cards (Tables 1–12)</h2>
+                  <button className="btn-forest-sm" onClick={() => window.print()}><Printer size={13} /> Print QR Sheet</button>
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '12px' }}>
+                  {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map((num) => (
+                    <div key={num} className="cream-card" style={{ textAlign: 'center', padding: '12px' }}>
+                      <strong style={{ color: '#1b4d3e' }}>TABLE #{num}</strong>
+                      <img src={getRealTableQr(num)} alt={`Table ${num}`} style={{ width: '120px', height: '120px', margin: '8px auto', display: 'block' }} />
+                      <small style={{ fontSize: '0.68rem', color: '#64706b' }}>Scan to Order Directly</small>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </main>
         </div>
       )}

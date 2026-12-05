@@ -52,3 +52,15 @@ export const getRealPaymentQr = (amount, note) =>
 
 export const getRealTableQr = (tableNum) =>
   `https://api.qrserver.com/v1/create-qr-code/?size=200x200&margin=8&data=${encodeURIComponent(`${LIVE_URL}?table=${tableNum}`)}`;
+
+export const playChime = () => {
+  try {
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const osc = ctx.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(880, ctx.currentTime);
+    osc.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.18);
+  } catch { /* Ignore if audio blocked */ }
+};
