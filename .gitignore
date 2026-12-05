@@ -1,0 +1,8 @@
+.metadata/
+apache-tomcat-10.1.62/
+**/node_modules/
+**/dist/
+**/build/
+**/.settings/
+**/.classpath
+**/.project
