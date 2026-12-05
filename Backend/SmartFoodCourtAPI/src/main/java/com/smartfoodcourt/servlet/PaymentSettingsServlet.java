@@ -37,25 +37,34 @@ public class PaymentSettingsServlet extends HttpServlet {
     protected void doGet(HttpServletRequest request, HttpServletResponse response)
             throws ServletException, IOException {
         setCors(response);
-        String sql = "SELECT merchant_name, upi_id, bank_name, account_number, ifsc_code, qr_image_url " +
-                     "FROM payment_settings WHERE setting_id = 1";
+        String sql = "SELECT p.outlet_id, COALESCE(o.outlet_name, 'Central Food Court') AS outlet_label, " +
+                     "p.merchant_name, p.upi_id, p.bank_name, p.account_number, p.ifsc_code, p.qr_image_url " +
+                     "FROM payment_settings p " +
+                     "LEFT JOIN outlets o ON p.outlet_id = o.outlet_id " +
+                     "ORDER BY p.outlet_id ASC";
 
         try (Connection conn = DBConnection.getConnection();
              PreparedStatement ps = conn.prepareStatement(sql);
              ResultSet rs = ps.executeQuery()) {
 
-            if (rs.next()) {
-                response.getWriter().print("{" +
-                        "\"merchantName\":\"" + escapeJson(rs.getString("merchant_name")) + "\"," +
-                        "\"upiId\":\"" + escapeJson(rs.getString("upi_id")) + "\"," +
-                        "\"bankName\":\"" + escapeJson(rs.getString("bank_name")) + "\"," +
-                        "\"accountNumber\":\"" + escapeJson(rs.getString("account_number")) + "\"," +
-                        "\"ifscCode\":\"" + escapeJson(rs.getString("ifsc_code")) + "\"," +
-                        "\"qrImageUrl\":\"" + escapeJson(rs.getString("qr_image_url")) + "\"" +
-                        "}");
-            } else {
-                response.getWriter().print("{\"merchantName\":\"Smart Food Court\",\"upiId\":\"smartfoodcourt@upi\",\"bankName\":\"\",\"accountNumber\":\"\",\"ifscCode\":\"\",\"qrImageUrl\":\"\"}");
+            StringBuilder json = new StringBuilder("[");
+            boolean first = true;
+            while (rs.next()) {
+                if (!first) json.append(",");
+                first = false;
+                json.append("{")
+                    .append("\"outletId\":").append(rs.getInt("outlet_id")).append(",")
+                    .append("\"outletLabel\":\"").append(escapeJson(rs.getString("outlet_label"))).append("\",")
+                    .append("\"merchantName\":\"").append(escapeJson(rs.getString("merchant_name"))).append("\",")
+                    .append("\"upiId\":\"").append(escapeJson(rs.getString("upi_id"))).append("\",")
+                    .append("\"bankName\":\"").append(escapeJson(rs.getString("bank_name"))).append("\",")
+                    .append("\"accountNumber\":\"").append(escapeJson(rs.getString("account_number"))).append("\",")
+                    .append("\"ifscCode\":\"").append(escapeJson(rs.getString("ifsc_code"))).append("\",")
+                    .append("\"qrImageUrl\":\"").append(escapeJson(rs.getString("qr_image_url"))).append("\"")
+                    .append("}");
             }
+            json.append("]");
+            response.getWriter().print(json.toString());
         } catch (Exception e) {
             response.setStatus(HttpServletResponse.SC_INTERNAL_SERVER_ERROR);
             response.getWriter().print("{\"error\":\"" + escapeJson(e.getMessage()) + "\"}");
@@ -68,31 +77,33 @@ public class PaymentSettingsServlet extends HttpServlet {
         setCors(response);
         String body = readBody(request);
 
+        int outletId = extractInt(body, "\"outletId\"\\s*:\\s*(\\d+)", 0);
         String merchantName = extractString(body, "\"merchantName\"\\s*:\\s*\"([^\"]*)\"", "Smart Food Court");
-        String upiId = extractString(body, "\"upiId\"\\s*:\\s*\"([^\"]*)\"", "");
-        String bankName = extractString(body, "\"bankName\"\\s*:\\s*\"([^\"]*)\"", "");
-        String accountNumber = extractString(body, "\"accountNumber\"\\s*:\\s*\"([^\"]*)\"", "");
-        String ifscCode = extractString(body, "\"ifscCode\"\\s*:\\s*\"([^\"]*)\"", "");
-        String qrImageUrl = extractString(body, "\"qrImageUrl\"\\s*:\\s*\"([^\"]*)\"", "");
+        String upiId = extractString(body, "\"upiId\"\\s*:\\s*\"([^\"]*)\"", "dhanuugkwd20@oksbi");
+        String bankName = extractString(body, "\"bankName\"\\s*:\\s*\"([^\"]*)\"", "State Bank of India");
+        String accountNumber = extractString(body, "\"accountNumber\"\\s*:\\s*\"([^\"]*)\"", "XXXX-XXXX-6945");
+        String ifscCode = extractString(body, "\"ifscCode\"\\s*:\\s*\"([^\"]*)\"", "SBIN0001892");
+        String qrImageUrl = extractString(body, "\"qrImageUrl\"\\s*:\\s*\"([^\"]*)\"", "upi-scanner.jpeg");
 
-        String sql = "INSERT INTO payment_settings (setting_id, merchant_name, upi_id, bank_name, account_number, ifsc_code, qr_image_url) " +
-                     "VALUES (1, ?, ?, ?, ?, ?, ?) " +
+        String sql = "INSERT INTO payment_settings (outlet_id, merchant_name, upi_id, bank_name, account_number, ifsc_code, qr_image_url) " +
+                     "VALUES (?, ?, ?, ?, ?, ?, ?) " +
                      "ON DUPLICATE KEY UPDATE merchant_name=?, upi_id=?, bank_name=?, account_number=?, ifsc_code=?, qr_image_url=?";
 
         try (Connection conn = DBConnection.getConnection();
              PreparedStatement ps = conn.prepareStatement(sql)) {
-            ps.setString(1, merchantName);
-            ps.setString(2, upiId);
-            ps.setString(3, bankName);
-            ps.setString(4, accountNumber);
-            ps.setString(5, ifscCode);
-            ps.setString(6, qrImageUrl);
-            ps.setString(7, merchantName);
-            ps.setString(8, upiId);
-            ps.setString(9, bankName);
-            ps.setString(10, accountNumber);
-            ps.setString(11, ifscCode);
-            ps.setString(12, qrImageUrl);
+            ps.setInt(1, outletId);
+            ps.setString(2, merchantName);
+            ps.setString(3, upiId);
+            ps.setString(4, bankName);
+            ps.setString(5, accountNumber);
+            ps.setString(6, ifscCode);
+            ps.setString(7, qrImageUrl);
+            ps.setString(8, merchantName);
+            ps.setString(9, upiId);
+            ps.setString(10, bankName);
+            ps.setString(11, accountNumber);
+            ps.setString(12, ifscCode);
+            ps.setString(13, qrImageUrl);
             ps.executeUpdate();
 
             response.getWriter().print("{\"success\":true}");
@@ -114,6 +125,11 @@ public class PaymentSettingsServlet extends HttpServlet {
     private String extractString(String json, String regex, String fallback) {
         Matcher m = Pattern.compile(regex).matcher(json);
         return m.find() ? m.group(1) : fallback;
+    }
+
+    private int extractInt(String json, String regex, int fallback) {
+        Matcher m = Pattern.compile(regex).matcher(json);
+        return m.find() ? Integer.parseInt(m.group(1)) : fallback;
     }
 
     private String escapeJson(String val) {
