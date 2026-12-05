@@ -3,18 +3,26 @@ export const REAL_UPI = 'dhanuugkwd20@oksbi';
 export const REAL_PAYEE = 'Dhanashree Gaikwad';
 export const LIVE_URL = 'https://dhanashreegaikwad3101-coder.github.io/smart-food-court/';
 
-export const EMOJIS = {
-  Burgers: '🍔', 'French Fries': '🍟', Pizzas: '🍕', 'Garlic Breads': '🥖',
-  Momos: '🥟', Chinese: '🍜', 'Ice Cream': '🍨', Desserts: '🧇', Rolls: '🌯', Beverages: '🥤'
+export const FOOD_IMAGES = {
+  Burgers: 'https://images.unsplash.com/photo-1568901346375-23c9450c58cd?w=400&q=80',
+  'French Fries': 'https://images.unsplash.com/photo-1576107232684-1279f390859f?w=400&q=80',
+  Pizzas: 'https://images.unsplash.com/photo-1513104890138-7c749659a591?w=400&q=80',
+  'Garlic Breads': 'https://images.unsplash.com/photo-1619535860434-ba1d8fa12536?w=400&q=80',
+  Momos: 'https://images.unsplash.com/photo-1625220194771-7ebdea0b70b9?w=400&q=80',
+  Chinese: 'https://images.unsplash.com/photo-1585032226651-759b368d7246?w=400&q=80',
+  'Ice Cream': 'https://images.unsplash.com/photo-1563805042-7684c019e1cb?w=400&q=80',
+  Desserts: 'https://images.unsplash.com/photo-1562376552-0d160a2f238d?w=400&q=80',
+  Rolls: 'https://images.unsplash.com/photo-1626700051175-6818013e1d4f?w=400&q=80',
+  Beverages: 'https://images.unsplash.com/photo-1461023058943-07fcbe16d735?w=400&q=80',
 };
 
 export const FALLBACK_OUTLETS = [
-  { outletId: 1, name: 'Burger Hub', rating: 4.5, activeOrdersCount: 2 },
-  { outletId: 2, name: 'Pizza Corner', rating: 4.4, activeOrdersCount: 1 },
-  { outletId: 3, name: 'Asian Wok', rating: 4.6, activeOrdersCount: 3 },
-  { outletId: 4, name: 'Cool Treats', rating: 4.7, activeOrdersCount: 0 },
-  { outletId: 5, name: 'Roll Express', rating: 4.3, activeOrdersCount: 1 },
-  { outletId: 6, name: 'Beverage Point', rating: 4.5, activeOrdersCount: 0 },
+  { outletId: 1, name: 'Burger Hub', rating: 4.8, activeOrdersCount: 2, img: FOOD_IMAGES.Burgers },
+  { outletId: 2, name: 'Pizza Corner', rating: 4.7, activeOrdersCount: 1, img: FOOD_IMAGES.Pizzas },
+  { outletId: 3, name: 'Asian Wok', rating: 4.9, activeOrdersCount: 3, img: FOOD_IMAGES.Momos },
+  { outletId: 4, name: 'Cool Treats', rating: 4.8, activeOrdersCount: 0, img: FOOD_IMAGES['Ice Cream'] },
+  { outletId: 5, name: 'Roll Express', rating: 4.6, activeOrdersCount: 1, img: FOOD_IMAGES.Rolls },
+  { outletId: 6, name: 'Beverage Point', rating: 4.7, activeOrdersCount: 0, img: FOOD_IMAGES.Beverages },
 ];
 
 export const FALLBACK_MENU = [
@@ -62,5 +70,5 @@ export const playChime = () => {
     osc.connect(ctx.destination);
     osc.start();
     osc.stop(ctx.currentTime + 0.18);
-  } catch { /* Ignore if audio blocked */ }
+  } catch { /* Ignore */ }
 };
