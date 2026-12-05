@@ -2,7 +2,8 @@ import { useEffect, useState, useMemo } from 'react';
 import { Utensils, Home, ShoppingCart, Receipt, ArrowLeft, CheckCircle2, ShieldCheck, Users, LogOut, RefreshCw, Coins, RotateCcw, Flame, Printer, Plus, ShoppingBag, Search, Star, Lock, Sparkles } from 'lucide-react';
 import { API_BASE, ITEM_IMAGES, OUTLET_IMAGES_BY_ID, FALLBACK_OUTLETS, FALLBACK_MENU, PROMO_SLIDES, DEFAULT_PROFILES, getFoodImage, getRealPaymentQr, getRealTableQr, playChime } from './mockData';
 
-const isNonVeg = (name) => /chicken|mutton|egg|pepperoni/i.test(name);
+const checkNonVeg = (item) =>
+  typeof item.isNonVeg === 'boolean' ? item.isNonVeg : /chicken|mutton|egg|pepperoni/i.test(item.itemName);
 
 const DietMark = ({ nonVeg }) => (
   <span style={{
@@ -28,7 +29,7 @@ export default function App() {
   const [email, setEmail] = useState('burger@smartfoodcourt.com');
   const [password, setPassword] = useState('outlet123');
 
-  // Customer States (Only DINE_IN and TAKEAWAY; locked once items are in cart)
+  // Step 1 Selection: Dine-In or Takeaway (Locked once menu starts!)
   const [orderType, setOrderType] = useState('DINE_IN');
   const [tableId, setTableId] = useState(scannedTable || 12);
   const [pickupSlot, setPickupSlot] = useState('In 15 mins');
@@ -43,14 +44,14 @@ export default function App() {
   const [showGateway, setShowGateway] = useState(false);
   const [promoIdx, setPromoIdx] = useState(0);
 
-  // Loyalty Foodie Coins (Starts with 60 Welcome Discount Points)
+  // Loyalty Discount Points
   const [foodieCoins, setFoodieCoins] = useState(() => Number(localStorage.getItem('sfc_coins') || 60));
   const [redeemCoins, setRedeemCoins] = useState(true);
 
   // Staff States
   const [mgrTab, setMgrTab] = useState('orders');
   const [rushOutlets, setRushOutlets] = useState({});
-  const [newDish, setNewDish] = useState({ itemName: '', category: 'Burgers', price: '' });
+  const [newDish, setNewDish] = useState({ itemName: '', category: 'Burger', price: '' });
   const [adminTab, setAdminTab] = useState('ledger');
   const [selectedProfileId, setSelectedProfileId] = useState(0);
 
@@ -61,7 +62,7 @@ export default function App() {
   const [profiles, setProfiles] = useState(DEFAULT_PROFILES);
   const [latestOrder, setLatestOrder] = useState(null);
 
-  // Auto-sliding Moving Ads & Discount Banner
+  // Moving Ads Carousel
   useEffect(() => {
     const slideTimer = setInterval(() => {
       setPromoIdx((prev) => (prev + 1) % PROMO_SLIDES.length);
@@ -71,30 +72,13 @@ export default function App() {
 
   const fetchAll = async () => {
     try {
-      const [oRes, mRes, ordRes, pRes] = await Promise.all([
-        fetch(`${API_BASE}/outlets`), fetch(`${API_BASE}/menu`),
-        fetch(`${API_BASE}/orders`), fetch(`${API_BASE}/payment-settings`),
+      const [ordRes, pRes] = await Promise.all([
+        fetch(`${API_BASE}/orders`),
+        fetch(`${API_BASE}/payment-settings`),
       ]);
-      if (oRes.ok) {
-        const d = await oRes.json();
-        if (d.length) {
-          // Ensure all 6 outlets with distinct images and updated names are present
-          const merged = FALLBACK_OUTLETS.map((fb) => {
-            const live = d.find((x) => x.outletId === fb.outletId);
-            return live ? { ...fb, activeOrdersCount: live.activeOrdersCount ?? fb.activeOrdersCount } : fb;
-          });
-          setOutlets(merged);
-        }
-      }
-      if (mRes.ok) {
-        const d = await mRes.json();
-        if (d.length) {
-          setMenuItems(d.map((item) => ({ ...item, img: getFoodImage(item) })));
-        }
-      }
       if (ordRes.ok) { const d = await ordRes.json(); setOrders(d); if (d[0] && !latestOrder) setLatestOrder(d[0]); }
       if (pRes.ok) { const d = await pRes.json(); if (d.length) setProfiles(d); }
-    } catch { /* Offline fallback stays active */ }
+    } catch { /* Keeps clean offline data active */ }
   };
 
   useEffect(() => { fetchAll(); }, []);
@@ -108,8 +92,9 @@ export default function App() {
 
   const filteredMenu = menuItems.filter((m) => {
     if (selectedOutletId && m.outletId !== selectedOutletId) return false;
-    if (diet === 'VEG' && isNonVeg(m.itemName)) return false;
-    if (diet === 'NON_VEG' && !isNonVeg(m.itemName)) return false;
+    const nonVeg = checkNonVeg(m);
+    if (diet === 'VEG' && nonVeg) return false;
+    if (diet === 'NON_VEG' && !nonVeg) return false;
     if (category !== 'All' && m.category !== category) return false;
     if (search.trim() && !m.itemName.toLowerCase().includes(search.toLowerCase())) return false;
     return true;
@@ -139,7 +124,6 @@ export default function App() {
     return { groups, subtotal, gst, modeFee, discount, total, perPerson: Math.ceil(total / friends), count, earnedCoins };
   }, [cart, menuItems, profiles, friends, redeemCoins, foodieCoins, orderType]);
 
-  const isModeLocked = summary.count > 0;
   const activePayee = summary.groups.length === 1 ? summary.groups[0].prof : profiles[0];
   const editProfile = profiles.find((p) => p.outletId === selectedProfileId) || profiles[0];
   const orderModeLabel = orderType === 'DINE_IN' ? `Dine-In • Table #${tableId}` : `Takeaway • ${pickupSlot}`;
@@ -189,31 +173,17 @@ export default function App() {
   const handleInstantReorder = (ord) => {
     if (ord.orderType) setOrderType(ord.orderType);
     if (ord.rawCart) setCart(ord.rawCart);
-    else {
-      const rebuilt = {};
-      ord.subOrders.forEach((s) => s.items.forEach((it) => {
-        const found = menuItems.find((m) => m.itemName === it.itemName);
-        if (found) rebuilt[found.itemId] = it.quantity;
-      }));
-      setCart(rebuilt);
-    }
     setScreen('cart');
   };
 
-  const handleStockChange = async (itemId, stockQty) => {
+  const handleStockChange = (itemId, stockQty) => {
     setMenuItems((prev) => prev.map((m) => (m.itemId === itemId ? { ...m, stockQty } : m)));
-    try {
-      await fetch(`${API_BASE}/menu`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ itemId, stockQty }) });
-    } catch { /* Offline */ }
   };
 
-  const handleStatusChange = async (subOrderId, status) => {
+  const handleStatusChange = (subOrderId, status) => {
     if (status === 'READY_TO_COLLECT') playChime();
     setOrders((prev) => prev.map((o) => ({ ...o, subOrders: o.subOrders.map((s) => (s.subOrderId === subOrderId ? { ...s, status } : s)) })));
     if (latestOrder) setLatestOrder((prev) => ({ ...prev, subOrders: prev.subOrders.map((s) => (s.subOrderId === subOrderId ? { ...s, status } : s)) }));
-    try {
-      await fetch(`${API_BASE}/orders`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ subOrderId, status }) });
-    } catch { /* Offline */ }
   };
 
   const handleAddNewDish = (e) => {
@@ -237,39 +207,6 @@ export default function App() {
       setUser({ role: 'OUTLET_MANAGER', outletId: id, outletName: name });
     }
   };
-
-  // Only 2 Options: Dine-In or Takeaway (Locked once items are added to cart)
-  const renderTwoOptionModeSelector = (allowChange = true) => (
-    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px', background: '#ececef', padding: '4px', borderRadius: '999px', marginBottom: '10px' }}>
-      {[
-        { id: 'DINE_IN', label: 'Dine-In', icon: Utensils },
-        { id: 'TAKEAWAY', label: 'Takeaway', icon: ShoppingBag },
-      ].map((m) => {
-        const Icon = m.icon;
-        const active = orderType === m.id;
-        const disabled = !allowChange || (isModeLocked && !active);
-        return (
-          <button
-            key={m.id}
-            type="button"
-            disabled={disabled}
-            onClick={() => setOrderType(m.id)}
-            style={{
-              background: active ? '#111113' : 'transparent',
-              color: active ? '#fff' : disabled ? '#a1a1aa' : '#141416',
-              border: 'none', borderRadius: '999px', padding: '8px 10px',
-              fontSize: '0.76rem', fontWeight: 800, display: 'flex',
-              alignItems: 'center', justifyContent: 'center', gap: '6px',
-              cursor: disabled ? 'not-allowed' : 'pointer',
-            }}
-          >
-            <Icon size={13} /> {m.label}
-            {active && !allowChange && <Lock size={11} />}
-          </button>
-        );
-      })}
-    </div>
-  );
 
   const currentSlide = PROMO_SLIDES[promoIdx];
 
@@ -305,7 +242,7 @@ export default function App() {
                       </div>
                     ))}
                     {summary.modeFee > 0 && <div>Eco-Packaging Fee: ₹{summary.modeFee}</div>}
-                    {summary.discount > 0 && <div style={{ color: '#16a34a', fontWeight: 700 }}>Foodie Coins Discount: -₹{summary.discount}</div>}
+                    {summary.discount > 0 && <div style={{ color: '#16a34a', fontWeight: 700 }}>Discount Points: -₹{summary.discount}</div>}
                   </div>
                   <button className="btn-brand" onClick={confirmPayment}><ShieldCheck size={16} /> Pay ₹{summary.perPerson} (+{summary.earnedCoins} Pts)</button>
                   <button onClick={() => setShowGateway(false)} style={{ marginTop: '8px', background: 'none', border: 'none', color: '#6e6e77', cursor: 'pointer', fontWeight: 700 }}>Cancel</button>
@@ -317,14 +254,15 @@ export default function App() {
               <div className="phone-topbar">
                 <button className="icon-circle-btn" onClick={() => {
                   if (screen === 'checkout') setScreen('cart');
-                  else if (screen === 'home' && selectedOutletId) { setSelectedOutletId(null); setCategory('All'); }
+                  else if (screen === 'home' && selectedOutletId) { setSelectedOutletId(null); setCategory('All'); setDiet('ALL'); }
+                  else if (summary.count === 0) setScreen('welcome');
                   else setScreen('home');
                 }}>
                   <ArrowLeft size={16} />
                 </button>
                 <div style={{ textAlign: 'center' }}>
-                  <div style={{ fontSize: '0.64rem', color: '#6e6e77', fontWeight: 700 }}>
-                    {orderType === 'DINE_IN' ? `DINE-IN • TABLE #${tableId}` : `TAKEAWAY • ${pickupSlot.toUpperCase()}`}
+                  <div style={{ fontSize: '0.64rem', color: '#ff5722', fontWeight: 800 }}>
+                    <Lock size={9} style={{ verticalAlign: 'middle' }} /> {orderModeLabel.toUpperCase()}
                   </div>
                   <h2>{activeOutlet ? activeOutlet.name : 'Smart Food Court'}</h2>
                 </div>
@@ -334,24 +272,49 @@ export default function App() {
               </div>
             )}
 
-            {/* WELCOME SCREEN */}
+            {/* STEP 1: WELCOME SCREEN (CHOOSE DINE-IN OR TAKEAWAY ONCE AT START) */}
             {screen === 'welcome' ? (
               <div className="flavor-hero-welcome">
                 <div>
                   <span style={{ background: 'rgba(255,255,255,0.2)', padding: '5px 14px', borderRadius: '999px', fontSize: '0.72rem', fontWeight: 800 }}>
-                    SMART FOOD COURT • LIVE QR
+                    STEP 1 • SELECT ORDER MODE
                   </span>
                   <h1 style={{ fontSize: '1.85rem', fontWeight: 800, lineHeight: 1.15, marginTop: '12px' }}>
                     Step Into<br />Flavor World
                   </h1>
-                  <img src={ITEM_IMAGES.steamedMomos} alt="Food Court Specialties" className="hero-burger-img" />
+                  <img src={ITEM_IMAGES.steamedMomos} alt="Steamed Momos" className="hero-burger-img" />
                 </div>
 
                 <div style={{ background: 'rgba(255,255,255,0.16)', backdropFilter: 'blur(8px)', padding: '12px', borderRadius: '18px' }}>
-                  {renderTwoOptionModeSelector(true)}
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px', background: 'rgba(0,0,0,0.25)', padding: '4px', borderRadius: '999px', marginBottom: '8px' }}>
+                    {[
+                      { id: 'DINE_IN', label: 'Dine-In', icon: Utensils },
+                      { id: 'TAKEAWAY', label: 'Takeaway', icon: ShoppingBag },
+                    ].map((m) => {
+                      const Icon = m.icon;
+                      const active = orderType === m.id;
+                      return (
+                        <button
+                          key={m.id}
+                          type="button"
+                          onClick={() => setOrderType(m.id)}
+                          style={{
+                            background: active ? '#ffffff' : 'transparent',
+                            color: active ? '#e53935' : '#ffffff',
+                            border: 'none', borderRadius: '999px', padding: '8px 10px',
+                            fontSize: '0.78rem', fontWeight: 800, display: 'flex',
+                            alignItems: 'center', justifyContent: 'center', gap: '6px', cursor: 'pointer',
+                          }}
+                        >
+                          <Icon size={13} /> {m.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+
                   {orderType === 'DINE_IN' ? (
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-around', marginTop: '6px' }}>
-                      <img src={getRealTableQr(tableId)} alt="Table QR" style={{ width: '82px', height: '82px', borderRadius: '10px', background: '#fff', padding: '4px' }} />
+                      <img src={getRealTableQr(tableId)} alt="Table QR" style={{ width: '80px', height: '80px', borderRadius: '10px', background: '#fff', padding: '4px' }} />
                       <div style={{ textAlign: 'left' }}>
                         <div style={{ fontSize: '0.75rem', opacity: 0.95 }}>Scan Table QR or Select:</div>
                         <select value={tableId} onChange={(e) => setTableId(Number(e.target.value))} style={{ padding: '5px 10px', borderRadius: '8px', border: 'none', fontWeight: 800, marginTop: '4px' }}>
@@ -369,20 +332,18 @@ export default function App() {
                 </div>
 
                 <button className="btn-white-pill" onClick={() => setScreen('home')}>
-                  Explore Outlets
+                  Start Menu ({orderType === 'DINE_IN' ? `Dine-In • Table #${tableId}` : 'Takeaway'})
                 </button>
               </div>
             ) : (
               <div className="phone-body">
                 {screen === 'home' && (
                   <div>
-                    {/* Mode Switcher (Automatically locks if items are already in cart) */}
-                    {renderTwoOptionModeSelector(!isModeLocked)}
-                    {isModeLocked && (
-                      <div style={{ fontSize: '0.68rem', color: '#6e6e77', textAlign: 'center', marginTop: '-6px', marginBottom: '8px' }}>
-                        <Lock size={10} style={{ verticalAlign: 'middle' }} /> Locked to <strong>{orderType === 'DINE_IN' ? `Dine-In (Table #${tableId})` : 'Takeaway'}</strong> for current cart
-                      </div>
-                    )}
+                    {/* LOCKED MODE STRIP (Cannot change Dine-In/Takeaway once menu starts) */}
+                    <div style={{ background: '#111113', color: '#fff', padding: '8px 12px', borderRadius: '999px', marginBottom: '10px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.74rem' }}>
+                      <span><Lock size={11} color="#ff5722" style={{ verticalAlign: 'middle' }} /> <strong>{orderModeLabel}</strong></span>
+                      <span style={{ color: '#ffb74d', fontWeight: 700 }}>{foodieCoins} Discount Pts</span>
+                    </div>
 
                     {/* MOVING AUTO-SLIDING ADS & DISCOUNT BANNER */}
                     <div style={{
@@ -411,23 +372,23 @@ export default function App() {
                     {/* SEARCH BAR */}
                     <div style={{ position: 'relative', marginBottom: '12px' }}>
                       <Search size={15} style={{ position: 'absolute', left: '12px', top: '50%', transform: 'translateY(-50%)', color: '#6e6e77' }} />
-                      <input placeholder="Search momos, burgers, pizza, ice cream..." value={search} onChange={(e) => setSearch(e.target.value)} style={{ width: '100%', padding: '10px 12px 10px 35px', borderRadius: '999px', border: '1px solid #ececef', background: '#fff', fontSize: '0.82rem' }} />
+                      <input placeholder="Search momos, burgers, pizza, ramen..." value={search} onChange={(e) => setSearch(e.target.value)} style={{ width: '100%', padding: '10px 12px 10px 35px', borderRadius: '999px', border: '1px solid #ececef', background: '#fff', fontSize: '0.82rem' }} />
                     </div>
 
-                    {/* IF NO OUTLET SELECTED & NO SEARCH: SHOW ONLY THE 6 OUTLETS (CLEAN FIRST PAGE) */}
+                    {/* FIRST PAGE: ONLY SHOW THE 6 OUTLETS */}
                     {!selectedOutletId && !search.trim() ? (
                       <div>
                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
                           <strong style={{ fontSize: '0.88rem' }}>Choose an Outlet</strong>
-                          <span style={{ fontSize: '0.7rem', color: '#ff5722', fontWeight: 700 }}>6 Counters Live</span>
+                          <span style={{ fontSize: '0.7rem', color: '#ff5722', fontWeight: 700 }}>6 Counters Open</span>
                         </div>
                         <div className="food-grid-2">
                           {outlets.map((o) => {
                             const rushExtra = rushOutlets[o.outletId] ? 10 : 0;
                             const wait = 6 + (o.activeOrdersCount || 0) * 3 + rushExtra;
-                            const outletPhoto = o.img || OUTLET_IMAGES_BY_ID[o.outletId] || ITEM_IMAGES.vegBurger;
+                            const outletPhoto = o.img || OUTLET_IMAGES_BY_ID[o.outletId];
                             return (
-                              <div key={o.outletId} className="food-photo-card" style={{ cursor: 'pointer' }} onClick={() => { setSelectedOutletId(o.outletId); setCategory('All'); }}>
+                              <div key={o.outletId} className="food-photo-card" style={{ cursor: 'pointer' }} onClick={() => { setSelectedOutletId(o.outletId); setCategory('All'); setDiet('ALL'); }}>
                                 <div className="food-photo-wrap" style={{ height: '105px' }}>
                                   <img src={outletPhoto} alt={o.name} />
                                   <span className="food-badge-pill">~{wait} mins</span>
@@ -447,21 +408,20 @@ export default function App() {
                         </div>
                       </div>
                     ) : (
-                      /* OUTLET MENU VIEW */
+                      /* OUTLET-SPECIFIC MENU VIEW */
                       <div>
                         {activeOutlet && (
                           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: '#fff', padding: '10px 12px', borderRadius: '14px', border: '1px solid #ececef', marginBottom: '10px' }}>
                             <div>
-                              <strong style={{ fontSize: '0.9rem' }}>{activeOutlet.name}</strong>
+                              <strong style={{ fontSize: '0.92rem' }}>{activeOutlet.name}</strong>
                               <div style={{ fontSize: '0.7rem', color: '#6e6e77' }}>{activeOutlet.tag}</div>
                             </div>
-                            <button className="btn-brand-sm" onClick={() => { setSelectedOutletId(null); setCategory('All'); }}>All Outlets</button>
+                            <button className="btn-brand-sm" onClick={() => { setSelectedOutletId(null); setCategory('All'); setDiet('ALL'); }}>All Outlets</button>
                           </div>
                         )}
 
-                        {/* SLEEK FSSAI VEG / NON-VEG SEGMENTED PILLS + CATEGORY CHIPS */}
+                        {/* SLEEK PURE VEG / NON-VEG + OUTLET CATEGORY TABS */}
                         <div style={{ display: 'flex', gap: '6px', overflowX: 'auto', paddingBottom: '8px', marginBottom: '8px' }}>
-                          <button className={`cat-chip ${diet === 'ALL' ? 'active' : ''}`} onClick={() => setDiet('ALL')}>All</button>
                           <button className={`cat-chip ${diet === 'VEG' ? 'active' : ''}`} style={{ display: 'inline-flex', alignItems: 'center', gap: '5px' }} onClick={() => setDiet(diet === 'VEG' ? 'ALL' : 'VEG')}>
                             <DietMark nonVeg={false} /> Pure Veg
                           </button>
@@ -477,7 +437,7 @@ export default function App() {
                           {filteredMenu.map((item) => {
                             const qty = cart[item.itemId] || 0;
                             const soldOut = item.stockQty <= 0;
-                            const nonVeg = isNonVeg(item.itemName);
+                            const nonVeg = checkNonVeg(item);
                             return (
                               <div key={item.itemId} className="food-photo-card" style={{ opacity: soldOut ? 0.55 : 1 }}>
                                 <div className="food-photo-wrap">
@@ -487,7 +447,7 @@ export default function App() {
                                 <div style={{ padding: '9px', flex: 1, display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
                                   <div>
                                     <div style={{ fontWeight: 800, fontSize: '0.78rem', lineHeight: 1.25 }}>{item.itemName}</div>
-                                    <div style={{ fontSize: '0.66rem', color: '#6e6e77', marginTop: '2px' }}>{item.outletName}</div>
+                                    <div style={{ fontSize: '0.66rem', color: '#6e6e77', marginTop: '2px' }}>{item.category}</div>
                                   </div>
                                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '8px' }}>
                                     <strong style={{ fontSize: '0.86rem' }}>₹{item.price}</strong>
@@ -509,7 +469,7 @@ export default function App() {
                   </div>
                 )}
 
-                {/* CART SCREEN (Shows clear Empty Cart state & locks Dine-In vs Takeaway) */}
+                {/* CART SCREEN (Shows Empty Cart state & locked Dine-In/Takeaway mode) */}
                 {screen === 'cart' && (
                   <div>
                     {summary.count === 0 ? (
@@ -517,7 +477,7 @@ export default function App() {
                         <ShoppingCart size={44} color="#ff5722" style={{ margin: '0 auto 10px', opacity: 0.85 }} />
                         <h3 style={{ fontSize: '1.05rem', fontWeight: 800 }}>Your Cart is Empty</h3>
                         <p style={{ fontSize: '0.78rem', color: '#6e6e77', margin: '6px 0 16px' }}>
-                          Pick an outlet and add delicious momos, burgers, or sundaes to start your order.
+                          Choose any outlet to add burgers, pizzas, ramen, or momos to your order.
                         </p>
                         <button className="btn-brand" onClick={() => { setSelectedOutletId(null); setScreen('home'); }}>
                           Browse Outlets
@@ -525,7 +485,6 @@ export default function App() {
                       </div>
                     ) : (
                       <>
-                        {/* Locked Order Type Banner — Cannot switch Dine-In to Takeaway in Cart */}
                         <div style={{ background: '#111113', color: '#fff', padding: '10px 14px', borderRadius: '14px', marginBottom: '12px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.78rem' }}>
                           <span>Order Mode: <strong>{orderModeLabel}</strong></span>
                           <span style={{ background: 'rgba(255,255,255,0.16)', padding: '2px 8px', borderRadius: '999px', fontSize: '0.68rem' }}>
@@ -540,7 +499,7 @@ export default function App() {
                             {g.items.map((it) => (
                               <div key={it.itemId} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '8px', fontSize: '0.8rem' }}>
                                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                                  <img src={getFoodImage(it)} alt={it.itemName} style={{ width: '36px', height: '36px', borderRadius: '8px', objectFit: 'cover' }} />
+                                  <img src={getFoodImage(it)} alt={it.itemName} style={{ width: '38px', height: '38px', borderRadius: '8px', objectFit: 'cover' }} />
                                   <span>{it.itemName}</span>
                                 </div>
                                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
@@ -559,7 +518,7 @@ export default function App() {
                   </div>
                 )}
 
-                {/* CHECKOUT SCREEN (Dine-In stays locked; Discount Points highlighted) */}
+                {/* CHECKOUT SCREEN */}
                 {screen === 'checkout' && (
                   <div className="cream-card">
                     <div style={{ background: '#111113', color: '#fff', padding: '9px 12px', borderRadius: '12px', marginBottom: '10px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.76rem' }}>
@@ -567,17 +526,10 @@ export default function App() {
                       <span><Lock size={11} /> Fixed</span>
                     </div>
 
-                    {orderType === 'TAKEAWAY' && (
-                      <select className="staff-input" style={{ marginBottom: '10px' }} value={pickupSlot} onChange={(e) => setPickupSlot(e.target.value)}>
-                        <option>Pickup In 15 mins</option><option>Pickup In 30 mins</option><option>Pickup In 45 mins</option>
-                      </select>
-                    )}
-
-                    {/* Loyalty Discount Points Box */}
                     <div style={{ background: '#fff3e0', border: '1px solid #ffcc80', padding: '10px', borderRadius: '12px', marginBottom: '10px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                       <div style={{ fontSize: '0.75rem' }}>
-                        <strong style={{ color: '#e65100' }}><Coins size={13} /> Use Discount Points ({foodieCoins} Pts)</strong>
-                        <div>Instant ₹{Math.min(foodieCoins, 60, summary.subtotal)} OFF (1 Point = ₹1)</div>
+                        <strong style={{ color: '#e65100' }}><Coins size={13} /> Redeem Discount Points ({foodieCoins} Pts)</strong>
+                        <div>Save ₹{Math.min(foodieCoins, 60, summary.subtotal)} instantly (1 Point = ₹1)</div>
                       </div>
                       <input type="checkbox" checked={redeemCoins} disabled={foodieCoins <= 0} onChange={(e) => setRedeemCoins(e.target.checked)} style={{ width: '18px', height: '18px', accentColor: '#ff5722' }} />
                     </div>
@@ -625,17 +577,6 @@ export default function App() {
                               <div style={{ fontSize: '0.72rem', color: '#6e6e77', fontWeight: 700 }}>Pickup PIN: #{s.pickupPin || 4821}</div>
                             </div>
                             <span className={`pill-status pill-${s.status}`}>{s.status}</span>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                    {orders.length > 1 && (
-                      <div className="cream-card">
-                        <strong style={{ fontSize: '0.84rem' }}>Past Orders (1-Tap Reorder)</strong>
-                        {orders.slice(1, 5).map((o) => (
-                          <div key={o.masterOrderId} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '8px', fontSize: '0.78rem' }}>
-                            <span>{o.masterOrderId} (₹{o.totalAmount})</span>
-                            <button className="btn-brand-sm" onClick={() => handleInstantReorder(o)}><RotateCcw size={11} /> Reorder</button>
                           </div>
                         ))}
                       </div>
@@ -714,7 +655,7 @@ export default function App() {
             ) : (
               <div>
                 <form className="cream-card" onSubmit={handleAddNewDish} style={{ display: 'flex', gap: '8px', marginBottom: '16px', alignItems: 'center' }}>
-                  <input className="staff-input" style={{ margin: 0 }} placeholder="New Dish Name (e.g. Cheese Corn Momos)" value={newDish.itemName} onChange={(e) => setNewDish({ ...newDish, itemName: e.target.value })} />
+                  <input className="staff-input" style={{ margin: 0 }} placeholder="New Dish Name" value={newDish.itemName} onChange={(e) => setNewDish({ ...newDish, itemName: e.target.value })} />
                   <input className="staff-input" style={{ margin: 0, maxWidth: '140px' }} placeholder="Category" value={newDish.category} onChange={(e) => setNewDish({ ...newDish, category: e.target.value })} />
                   <input className="staff-input" style={{ margin: 0, maxWidth: '110px' }} type="number" placeholder="Price ₹" value={newDish.price} onChange={(e) => setNewDish({ ...newDish, price: e.target.value })} />
                   <button className="btn-brand-sm" type="submit"><Plus size={13} /> Add Dish</button>
